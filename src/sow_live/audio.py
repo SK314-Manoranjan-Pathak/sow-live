@@ -30,6 +30,7 @@ from .config import SYSCAP_BIN, Config
 
 SR = 16_000
 FRAME = 480  # 30 ms at 16 kHz
+ECHO_WAIT_S = 8.0  # how long a mic line waits for the matching call audio
 
 HALLUCINATIONS = {
     "", "you", "thank you", "thank you.", "thanks for watching", "thanks for watching!", "bye", "bye.",
@@ -43,6 +44,7 @@ class WhisperServer:
         self.cfg = cfg
         self.port = cfg["asr"]["port"]
         self.proc: subprocess.Popen | None = None
+        self.prompt = cfg["asr"]["vocabulary"]  # replaced per call by the glossary selection
 
     def _up(self) -> bool:
         try:
@@ -88,7 +90,7 @@ class WhisperServer:
             w.setsampwidth(2)
             w.setframerate(SR)
             w.writeframes(pcm16.tobytes())
-        fields = {"response_format": "json", "temperature": "0", "prompt": self.cfg["asr"]["vocabulary"]}
+        fields = {"response_format": "json", "temperature": "0", "prompt": self.prompt}
         boundary = uuid.uuid4().hex
         body = io.BytesIO()
         for k, v in fields.items():
@@ -115,13 +117,17 @@ def clean_text(text: str) -> str:
 class Segmenter:
     """Energy VAD with an adaptive noise floor. Emits (start_seconds, int16 array)."""
 
-    def __init__(self, cfg: Config, on_segment, clock_offset: float):
+    def __init__(self, cfg: Config, on_segment, clock_offset: float, clock=None):
         a = cfg["audio"]
         self.silence_frames = int(a["silence_ms_to_cut"] / 30)
         self.max_frames = int(a["max_segment_seconds"] * 1000 / 30)
         self.min_speech_frames = int(a["min_speech_seconds"] * 1000 / 30)
         self.on_segment = on_segment
-        self.offset = clock_offset          # session-relative time of sample 0
+        self.offset = clock_offset          # session-relative time of sample 0 (sample-count mode)
+        # Live capture: timestamp by arrival time. Sample counting drifts when the device's
+        # real rate differs from the nominal one (system audio ran ~13% fast in testing).
+        self.clock = clock
+        self.seg_t = 0.0
         self.noise = 0.003
         self.frames: list[np.ndarray] = []
         self.speech = 0
@@ -135,6 +141,7 @@ class Segmenter:
     def feed(self, samples: np.ndarray) -> None:
         """samples: float32 mono 16 kHz in [-1, 1]."""
         samples = np.concatenate([self.rest, samples]) if len(self.rest) else samples
+        t_first = (self.clock() - len(samples) / SR) if self.clock else None
         usable = len(samples) - (len(samples) % FRAME)
         self.rest = samples[usable:]
         samples = samples[:usable]
@@ -158,6 +165,8 @@ class Segmenter:
                     self._emit_at_quietest()
             elif voiced:
                 self.seg_start = self.pos + i - FRAME * len(self.preroll)
+                self.seg_t = ((t_first + (i - FRAME * len(self.preroll)) / SR) if t_first is not None
+                              else self.offset + self.seg_start / SR)
                 self.frames = self.preroll + [f]
                 self.speech, self.silence = 1, 0
             else:
@@ -176,10 +185,11 @@ class Segmenter:
         carry = self.frames[cut:]
         self.frames = self.frames[:cut]
         start_next = self.seg_start + cut * FRAME
+        t_next = self.seg_t + cut * FRAME / SR
         self._emit()
         if carry:
             self.frames, self.speech, self.silence = carry, len(carry), 0
-            self.seg_start = start_next
+            self.seg_start, self.seg_t = start_next, t_next
 
     def _emit(self) -> None:
         frames, speech = self.frames, self.speech
@@ -188,7 +198,7 @@ class Segmenter:
             return
         audio = np.concatenate(frames)
         pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
-        self.on_segment(self.offset + self.seg_start / SR, pcm)
+        self.on_segment(max(0.0, self.seg_t), pcm)
 
 
 # ------------------------------------------------------------------ sources
@@ -267,6 +277,9 @@ class Capture:
         self.recent_remote: list[tuple[float, str]] = []
         self.worker = threading.Thread(target=self._asr_loop, name="asr", daemon=True)
         self.stopping = False
+        self.pending_mic: list = []
+        self.echo_drops: list = []
+        self.check_echo = True
 
     def _enqueue(self, speaker):
         return lambda start, pcm: self.q.put((speaker, start, pcm))
@@ -284,7 +297,7 @@ class Capture:
             else:
                 self.status["Remote"] = "starting"
                 src = Source("Remote", [str(SYSCAP_BIN)], "f32", 48_000,
-                             Segmenter(self.cfg, self._enqueue("Remote"), offset), self.status)
+                             Segmenter(self.cfg, self._enqueue("Remote"), offset, clock=self.s.elapsed), self.status)
                 self.sources.append(src)
                 src.start()
         mic = a.get("mic_device", "default")
@@ -292,7 +305,7 @@ class Capture:
             self.status["SA"] = "starting"
             src = Source("SA", ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "avfoundation",
                                 "-i", f":{mic}", "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"],
-                         "s16", SR, Segmenter(self.cfg, self._enqueue("SA"), offset), self.status)
+                         "s16", SR, Segmenter(self.cfg, self._enqueue("SA"), offset, clock=self.s.elapsed), self.status)
             self.sources.append(src)
             src.start()
 
@@ -310,17 +323,50 @@ class Capture:
         self.sources.append(src)
         src.start()
 
+    @staticmethod
+    def _words(text: str) -> list[str]:
+        return re.findall(r"[a-z0-9]+", text.lower())
+
     def _is_echo(self, start: float, text: str) -> bool:
-        """Drop mic segments that are just the speakers leaking into the mic."""
-        for t, other in self.recent_remote:
-            if abs(t - start) < 8 and SequenceMatcher(None, other.lower(), text.lower()).ratio() > 0.6:
-                return True
-        return False
+        """Mic segment that is just the call audio leaking from the speakers.
+
+        Segments are cut differently on the two streams, so compare word trigrams of the
+        mic text against all call text within +-25 s instead of whole strings."""
+        words = self._words(text)
+        if len(words) < 4:
+            nearby = " ".join(x for t, x in self.recent_remote if abs(t - start) < 15).lower()
+            return bool(words) and " ".join(words) in " ".join(self._words(nearby))
+        nearby = [w for t, x in self.recent_remote if abs(t - start) < 25 for w in self._words(x)]
+        grams = {tuple(nearby[i:i + 3]) for i in range(len(nearby) - 2)}
+        mine = [tuple(words[i:i + 3]) for i in range(len(words) - 2)]
+        return sum(g in grams for g in mine) / len(mine) >= 0.4
+
+    def _release_pending(self, force: bool = False) -> None:
+        """Mic lines wait a few seconds so the matching call audio can be transcribed first."""
+        now = time.time()
+        keep = []
+        for arrived, start, text in self.pending_mic:
+            if not force and now - arrived < ECHO_WAIT_S:
+                keep.append((arrived, start, text))
+                continue
+            if self._is_echo(start, text):
+                self.echo_drops.append(now)
+            else:
+                self.on_utterance("SA", start, text)
+        self.pending_mic = keep
+        self.echo_drops = [x for x in self.echo_drops if now - x < 180]
+        # Several echoes in 3 minutes means the call is playing through speakers.
+        self.status["echo"] = len(self.echo_drops) >= 3
 
     def _asr_loop(self) -> None:
         while True:
-            item = self.q.get()
+            try:
+                item = self.q.get(timeout=1)
+            except queue.Empty:
+                self._release_pending()
+                continue
             if item is None:
+                self._release_pending(force=True)
                 return
             speaker, start, pcm = item
             self.status["asr_queue"] = self.q.qsize()
@@ -330,13 +376,15 @@ class Capture:
                 self.status["asr"] = f"error: {e}"[:120]
                 continue
             self.status["asr"] = "ready"
-            if not text:
-                continue
-            if speaker == "Remote":
-                self.recent_remote = [(t, x) for t, x in self.recent_remote if start - t < 30] + [(start, text)]
-            elif self._is_echo(start, text):
-                continue
-            self.on_utterance(speaker, start, text)
+            if text:
+                if speaker == "Remote":
+                    self.recent_remote = [(t, x) for t, x in self.recent_remote if start - t < 90] + [(start, text)]
+                    self.on_utterance(speaker, start, text)
+                elif self.check_echo:
+                    self.pending_mic.append((time.time(), start, text))
+                else:
+                    self.on_utterance(speaker, start, text)
+            self._release_pending()
 
     def wait_replay_done(self) -> None:
         for s in self.sources:
@@ -352,3 +400,20 @@ class Capture:
             if drain:
                 self.worker.join(timeout=120)
         self.asr.stop()
+
+
+# ------------------------------------------------------------------ output device check
+def output_device() -> tuple[str, bool]:
+    """(default output device name, is it the built-in speakers?)"""
+    try:
+        out = subprocess.run(["system_profiler", "SPAudioDataType", "-json"], capture_output=True,
+                             text=True, timeout=15).stdout
+        for dev in json.loads(out)["SPAudioDataType"][0]["_items"]:
+            if dev.get("coreaudio_default_audio_output_device") == "spaudio_yes":
+                name = dev.get("_name", "?")
+                builtin = dev.get("coreaudio_device_transport") == "coreaudio_device_type_builtin" and (
+                    "speaker" in name.lower() or "macbook" in name.lower())
+                return name, builtin
+    except Exception:
+        pass
+    return "unknown", False

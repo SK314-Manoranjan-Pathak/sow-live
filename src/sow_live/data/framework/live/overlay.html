@@ -1,0 +1,137 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --bg-alpha: 0.82; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: transparent; font: 13px -apple-system, "SF Pro Text", sans-serif; color: #e8ecf1; }
+  #wrap { height: 100%; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
+          background: rgba(18, 22, 30, var(--bg-alpha)); border: 1px solid rgba(255,255,255,0.12); }
+  header { padding: 22px 12px 6px; -webkit-user-select: none; cursor: move; }
+  .title { font-weight: 600; font-size: 13px; }
+  .meta { color: #9aa4b2; font-size: 11px; margin-top: 2px; }
+  .mode { padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-left: 6px; }
+  .LIVE { background: #1f6f43; } .CLOSING { background: #a3261f; } .KICKOFF { background: #1f4f7f; } .FINAL { background: #6b3fa0; }
+  .warn { color: #ffd166; font-size: 11px; margin-top: 4px; }
+  main { flex: 1; overflow-y: auto; padding: 0 12px 8px; }
+  h3 { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #8fb3ff; margin: 12px 0 6px; }
+  .q { display: flex; gap: 8px; padding: 7px 8px; margin-bottom: 5px; border-radius: 8px; background: rgba(255,255,255,0.05); cursor: pointer; }
+  .q:hover { background: rgba(255,255,255,0.10); }
+  .q .n { color: #6fa8ff; font-weight: 700; min-width: 14px; }
+  .q .t { flex: 1; }
+  .q .why { color: #8d97a5; font-size: 11px; margin-top: 2px; }
+  .q.p1 .t > div:first-child { font-weight: 600; }
+  .q.asked { opacity: .55; }
+  .acts { display: none; gap: 4px; margin-top: 5px; }
+  .q:hover .acts { display: flex; }
+  .acts button { font-size: 10px; padding: 2px 7px; border-radius: 5px; border: 0; background: rgba(255,255,255,0.14); color: #e8ecf1; cursor: pointer; }
+  .a { padding: 7px 8px; margin-bottom: 5px; border-radius: 8px; background: rgba(140, 90, 255, 0.10); }
+  .a .tag { font-size: 10px; font-weight: 700; color: #c7a6ff; }
+  .a .head { font-weight: 600; margin-top: 2px; }
+  .a .d { color: #b9c2ce; font-size: 11.5px; margin-top: 3px; }
+  .a .lock { color: #ff8a80; font-size: 11px; margin-top: 3px; }
+  .a .ask { color: #7fd3ff; font-size: 11.5px; margin-top: 3px; }
+  .conf { font-size: 10px; margin-left: 4px; }
+  .confirmed, .found { color: #6ee7a0; } .partial { color: #ffd166; } .unconfirmed, .none { color: #ff8a80; }
+  .f { color: #ffd166; font-size: 12px; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .tr { color: #9aa4b2; font-size: 11px; line-height: 1.35; }
+  .tr b { color: #cfe3ff; font-weight: 500; }
+  footer { padding: 8px 10px 10px; border-top: 1px solid rgba(255,255,255,0.08); }
+  input[type=text] { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.18);
+          background: rgba(0,0,0,0.35); color: #fff; font: 13px -apple-system, sans-serif; outline: none; }
+  .msg { color: #9aa4b2; font-size: 11px; margin-top: 5px; min-height: 14px; }
+  .bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: #8d97a5; font-size: 10.5px; }
+  .bar input[type=range] { width: 90px; }
+  .bar button { font-size: 10.5px; padding: 2px 8px; border-radius: 5px; border: 0; background: rgba(255,255,255,0.12); color: #e8ecf1; cursor: pointer; }
+  .bar .end { background: #a3261f; margin-left: auto; }
+  .muted { color: #6b7480; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <div class="title" id="title">SoW Live</div>
+    <div class="meta" id="meta">connecting...</div>
+    <div class="warn" id="warn"></div>
+  </header>
+  <main>
+    <h3 id="qh">Ask next</h3><div id="qs"></div>
+    <h3>Answers <span class="muted">· 🔒 = for you only</span></h3><div id="as"></div>
+    <h3>Flags</h3><div id="fs"></div>
+    <h3>Transcript</h3><div id="tr" class="tr"></div>
+  </main>
+  <footer>
+    <input id="cmd" type="text" placeholder="n note · ? AWS question · w wiki question · a 2 · d 2 · end" autocomplete="off">
+    <div class="msg" id="msg"></div>
+    <div class="bar">
+      <span>opacity</span><input id="op" type="range" min="35" max="100" value="82">
+      <button id="pin">on top</button>
+      <button class="end" id="end">End call</button>
+    </div>
+  </footer>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => (s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let expanded = null, onTop = true, lastJson = "";
+
+async function send(line) {
+  const r = await fetch("/cmd", {method: "POST", body: line});
+  const j = await r.json(); $("msg").textContent = j.message || ""; refresh();
+}
+$("cmd").addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.value.trim()) { send(e.target.value.trim()); e.target.value = ""; }
+  if (e.key === "Escape") e.target.value = "";
+});
+$("op").addEventListener("input", e => {
+  document.documentElement.style.setProperty("--bg-alpha", e.target.value / 100);
+  localStorage.setItem("op", e.target.value);
+});
+if (localStorage.getItem("op")) { $("op").value = localStorage.getItem("op"); $("op").dispatchEvent(new Event("input")); }
+$("pin").onclick = () => {
+  onTop = !onTop; $("pin").textContent = onTop ? "on top" : "normal";
+  window.webkit?.messageHandlers?.overlay?.postMessage({cmd: "level", value: onTop ? "top" : "normal"});
+};
+$("end").onclick = () => { if (confirm("End the call and finalize?")) send("end"); };
+
+function render(s) {
+  $("title").textContent = "SoW Live · " + s.title;
+  $("meta").innerHTML = `${esc(s.clock)} <span class="mode ${s.mode}">${s.mode}</span> ${esc(s.call_type)}
+    · critical ${s.coverage[0]}/${s.coverage[1]} · important ${s.coverage[2]}/${s.coverage[3]}<br>${esc(s.status)}`;
+  $("warn").textContent = s.echo ? "🎧 Your mic is picking up the call audio. Use headphones." : "";
+  $("qh").textContent = "Ask next" + (s.more ? ` (+${s.more} more)` : "");
+  $("qs").innerHTML = s.questions.length ? s.questions.map(q => `
+    <div class="q p${q.priority} ${q.state}">
+      <div class="n">${q.n}</div>
+      <div class="t"><div>${q.pinned ? "📌 " : ""}${q.state === "asked" ? "⏳ " : ""}${q.revised ? "↻ " : ""}${esc(q.text)}</div>
+        <div class="why">${esc(q.why)}</div>
+        <div class="acts"><button onclick="send('a ${q.n}')">asked</button><button onclick="send('x ${q.n}')">answered</button>
+          <button onclick="send('p ${q.n}')">pin</button><button onclick="send('d ${q.n}')">dismiss</button></div></div>
+    </div>`).join("") : `<div class="muted">No open questions yet.</div>`;
+  $("as").innerHTML = s.answers.length ? s.answers.map(a => `
+    <div class="a" onclick="expanded = expanded === '${a.id}' ? null : '${a.id}'; render(window._s)">
+      <div class="tag">${esc(a.tag)} · ${esc(a.label)}</div>
+      ${a.pending ? `<div class="d">${esc(a.pending)}</div>` : `
+      <div class="head">${esc(a.headline)}<span class="conf ${a.confidence}">${esc(a.confidence)}</span></div>
+      ${(expanded === a.id || (expanded === null && a.newest)) ? `
+        ${a.detail.map(d => `<div class="d">• ${esc(d)}</div>`).join("")}
+        ${a.internal.map(d => `<div class="lock">🔒 ${esc(d)}</div>`).join("")}
+        ${a.ask ? `<div class="ask">↳ ask: ${esc(a.ask)}</div>` : ""}
+        ${a.source ? `<div class="d">${esc(a.source)}</div>` : ""}` : ""}`}
+    </div>`).join("") : `<div class="muted">Customer questions get answered here from AWS docs or the wiki.</div>`;
+  $("fs").innerHTML = s.flags.length ? s.flags.map(f => `<div class="f">⚠ ${esc(f)}</div>`).join("") : `<div class="muted">none</div>`;
+  $("tr").innerHTML = s.transcript.map(r => `<div>[${r.ts}] <b>${esc(r.speaker)}:</b> ${esc(r.text)}</div>`).join("") || `<span class="muted">waiting for speech...</span>`;
+  if (s.message && !$("msg").textContent) $("msg").textContent = s.message;
+  if (s.ended) { $("msg").textContent = "Call ended. Continue in the terminal (final pass, then the next-step menu)."; }
+}
+async function refresh() {
+  try {
+    const r = await fetch("/state"); const t = await r.text();
+    if (t !== lastJson) { lastJson = t; window._s = JSON.parse(t); render(window._s); }
+  } catch (e) { $("meta").textContent = "sow-live is not running"; }
+}
+setInterval(refresh, 1000); refresh();
+</script>
+</body>
+</html>

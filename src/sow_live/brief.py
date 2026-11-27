@@ -41,6 +41,7 @@ def render_brief(s: Session, admin: dict[str, str]) -> str:
         f"- Field evidence (quotes + timestamps): `{_rel(s, s.path / 'brief-review.md')}`",
         "- Team learnings (ShellKode wiki digest): `build/learnings.md`",
         f"- Call date: {st['started_at'][:10]}",
+        f"- Call type: {st.get('detected_call_type') or st.get('call_type', 'auto')}",
         "",
     ]
     section = None
@@ -62,7 +63,16 @@ def render_brief(s: Session, admin: dict[str, str]) -> str:
         if rec.get("conflict"):
             lines.append(f"  - ⚠ conflicting statement: {rec['conflict']}")
 
+    if st.get("attendees"):
+        lines += ["", "## Attendees"]
+        lines += [f"- {a.get('name', '')}" + (f" ({a['org']}" + (f", {a['role']}" if a.get("role") else "") + ")"
+                                             if a.get("org") else "") for a in st["attendees"]]
+
     lines += ["", "## Call summary", st.get("summary") or "(none)"]
+    if st.get("action_items"):
+        lines += ["", "## Action items agreed on the call"]
+        lines += [f"- {a.get('item')} — owner: {a.get('owner', '?')}" + (f", due: {a['due']}" if a.get("due") else "")
+                  for a in st["action_items"]]
 
     org = [l for l in st["lookups"] if l["state"] == "done" and l["kind"] == "org_experience"]
     if org:
@@ -140,6 +150,15 @@ def write_outputs(s: Session, admin: dict[str, str], build_dir: Path) -> dict[st
     review = s.path / "brief-review.md"
     review.write_text(render_review(s))
     paths = {"brief": brief_path, "review": review}
+    if s.state.get("action_items"):
+        p = build_dir / "action-items.md"
+        rows = ["# Action items", f"From the call on {s.state['started_at'][:10]} ({s.path.name}).", "",
+                "| # | Action | Owner | Due | ShellKode can draft |", "|---|---|---|---|---|"]
+        for i, a in enumerate(s.state["action_items"], 1):
+            rows.append(f"| {i} | {a.get('item', '')} | {a.get('owner', '')} | {a.get('due', '')} | "
+                        f"{'yes' if a.get('shellkode_can_draft') else ''} |")
+        p.write_text("\n".join(rows) + "\n")
+        paths["actions"] = p
     if s.state.get("followup_email"):
         p = s.path / "followup-email.md"
         p.write_text(s.state["followup_email"].strip() + "\n")

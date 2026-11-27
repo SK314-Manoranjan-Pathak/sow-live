@@ -46,6 +46,66 @@ class Panel_:
         self._shown_questions: list[dict] = []
         self._shown_lookups: list[dict] = []
 
+    # ---------------------------------------------------------------- shared selection (terminal + overlay)
+    def _visible_questions(self) -> list[dict]:
+        """Sets self._shown_questions (what `a N` etc. refer to) and returns all open ones."""
+        st = self.s.state
+        qs = self.s.open_questions()
+        if st["mode"] == "closing":
+            qs = [q for q in qs if q.get("priority", 2) == 1 or q["state"] == "asked" or q.get("pinned")] or qs
+        self._shown_questions = qs[: self.engine.cfg["max_open_questions_shown"]]
+        return qs
+
+    def _visible_lookups(self) -> list[dict]:
+        lks = [l for l in reversed(self.s.state["lookups"])
+               if l["state"] != "superseded" and l["kind"] != "learnings_refresh"][:3]
+        self._shown_lookups = lks
+        return lks
+
+    def snapshot(self) -> dict:
+        """State for the overlay window. Uses the same numbering as the terminal panel."""
+        with self.s.lock:
+            st = self.s.state
+            qs = self._visible_questions()
+            lks = self._visible_lookups()
+            newest = next((l["id"] for l in lks if l["state"] == "done"), None)
+            answers = []
+            for l in lks:
+                a = l.get("answer") or {}
+                org = l["kind"] == "org_experience"
+                tag = ("wiki" if org else "aws") + (f" ⟲{l.get('age_days', 0)}d" if l.get("cached") else "")
+                pending = ""
+                if l["state"] in ("pending", "running"):
+                    pending = "searching the ShellKode wiki..." if org else "looking up AWS docs..."
+                elif l["state"] == "error":
+                    pending = f"lookup failed: {l.get('error', '')[:120]}"
+                src = (a.get("sources") or [{}])[0].get("url", "") if a.get("sources") else ""
+                answers.append({"id": l["id"], "tag": tag, "label": l.get("label") or l["query"][:80],
+                                "pending": pending, "headline": a.get("headline", ""),
+                                "confidence": a.get("confidence", ""), "detail": a.get("detail", [])[:3],
+                                "internal": (a.get("internal") or [])[:4], "ask": a.get("follow_up_question", ""),
+                                "source": src, "newest": l["id"] == newest})
+            cf, ct, imf, imt = self.s.coverage()
+            started = st.get("call_started_epoch")
+            rows = self.s.transcript(max(0, st["transcript_count"] - 6))
+            status = (f"topic: {st.get('topic') or '-'} · agent: {self.s.status.get('agent', 'idle')} · "
+                      f"learnings: {self.s.status.get('learnings') or self.engine.lrn.status_line()}")
+            return {
+                "title": self.title or st["client"],
+                "clock": (f"{fmt_ts(self.s.call_elapsed())} in · {max(0, self.s.minutes_remaining()):.0f} min left"
+                          if started else "call not started (type go)"),
+                "mode": st["mode"].upper(), "call_type": st.get("detected_call_type") or st.get("call_type", "auto"),
+                "coverage": [cf, ct, imf, imt], "status": status, "echo": bool(self.status.get("echo")),
+                "questions": [{"n": i, "text": q["text"], "why": q.get("why", ""), "priority": q.get("priority", 2),
+                               "state": q["state"], "pinned": bool(q.get("pinned")), "revised": bool(q.get("revised"))}
+                              for i, q in enumerate(self._shown_questions, 1)],
+                "more": max(0, len(qs) - len(self._shown_questions)),
+                "answers": answers,
+                "flags": [f["text"] for f in st["flags"][-6:]][::-1],
+                "transcript": [{"ts": r["ts"], "speaker": r["speaker"], "text": r["text"][:220]} for r in rows],
+                "message": self.message, "ended": st.get("ended", False),
+            }
+
     # ---------------------------------------------------------------- render
     def render(self):
         st = self.s.state
@@ -63,10 +123,14 @@ class Panel_:
         head.append(f"  {self.title or st['client']}  ", "bold")
         head.append(f"{clock}  ")
         head.append(f"[{mode}]", mode_style)
+        ctype = st.get("detected_call_type") or st.get("call_type", "auto")
+        head.append(f" {ctype}", "dim")
         head.append(f"   critical {cf}/{ct}", "green" if cf == ct else "yellow")
         head.append(f" · important {imf}/{imt}", "dim")
 
         stat = Text(style="dim")
+        if self.status.get("echo"):
+            stat.append("🎧 your mic is picking up the call audio; use headphones   ", "bold yellow")
         stat.append(f"topic: {st.get('topic') or '-'}   agent: {self.s.status.get('agent', 'idle')}   ")
         asr = self.status.get("asr", "off")
         stat.append(f"asr: {asr}")
@@ -81,11 +145,7 @@ class Panel_:
                 stat.append(f"   {who} {_meter(self.status.get(who + '_level', 0))} {self.status[who]}")
 
         # Questions
-        qs = self.s.open_questions()
-        limit = self.engine.cfg["max_open_questions_shown"]
-        if st["mode"] == "closing":
-            qs = [q for q in qs if q.get("priority", 2) == 1 or q["state"] == "asked" or q.get("pinned")] or qs
-        self._shown_questions = qs[:limit]
+        qs = self._visible_questions()
         qt = Table.grid(padding=(0, 1), expand=True)
         qt.add_column(width=3, justify="right")
         qt.add_column(width=2)
@@ -94,7 +154,7 @@ class Panel_:
             pr = q.get("priority", 2)
             marker = "📌" if q.get("pinned") else ("⏳" if q["state"] == "asked" else {1: "●", 2: "○", 3: "·"}[pr])
             style = "bold" if pr == 1 and q["state"] == "open" else ("dim" if q["state"] == "asked" else "")
-            body = Text(q["text"], style=style)
+            body = Text(("↻ " if q.get("revised") else "") + q["text"], style=style)
             if q.get("why"):
                 body.append(f"\n{q['why']}", "dim italic")
             qt.add_row(Text(str(i), "cyan"), marker, body)
@@ -104,9 +164,7 @@ class Panel_:
                           title=q_title, title_align="left", border_style="cyan")
 
         # Answers from the advisor
-        lks = [l for l in reversed(st["lookups"])
-               if l["state"] != "superseded" and l["kind"] != "learnings_refresh"][:3]
-        self._shown_lookups = lks
+        lks = self._visible_lookups()
         at = Table.grid(padding=(0, 1), expand=True)
         at.add_column(width=3, justify="right")
         at.add_column(ratio=1)
@@ -203,6 +261,10 @@ class Panel_:
                 new = {"a": "asked", "x": "answered", "d": "dismissed", "p": "pinned"}[cmd]
                 self.s.set_question_state(q["id"], new)
                 self.message = f"{new}: {q['text'][:70]}"
+        elif cmd == "n" and arg.lower().startswith("vocab:"):
+            terms = [x.strip() for x in arg.split(":", 1)[1].split(",") if x.strip()]
+            self.engine.add_vocab(terms)
+            self.message = f"Added to vocabulary: {', '.join(terms)}"
         elif cmd == "n" and arg:
             self.s.add_note(arg)
             self.message = "Note saved. The agent treats notes as confirmed facts."

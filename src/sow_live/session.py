@@ -66,6 +66,9 @@ class Session:
             "flags": [],
             "lookups": [],
             "notes": [],
+            "call_type": "auto",
+            "attendees": [],
+            "vocab": [],
             "transcript_count": 0,
             "ended": False,
         }
@@ -200,35 +203,43 @@ class Session:
                     q["state"] = "answered"
                     q["answered_at"] = fmt_ts(self.elapsed())
 
-            returned = out.get("questions")
-            if returned is not None:
-                keep_ids = set()
-                for q in returned:
-                    qid = q.get("id")
-                    if not qid or not q.get("text") or qid in resolved:
+            dropped = set(out.get("drop_question_ids") or [])
+            for q in out.get("questions") or []:
+                qid = q.get("id")
+                if not qid or not q.get("text") or qid in resolved:
+                    continue
+                if q.get("replaces"):
+                    dropped.add(q["replaces"])
+                if qid in by_id:
+                    cur = by_id[qid]
+                    if cur["state"] in ("dismissed", "answered"):
                         continue
-                    keep_ids.add(qid)
-                    if qid in by_id:
-                        cur = by_id[qid]
-                        if cur["state"] in ("dismissed", "answered"):
-                            continue
-                        cur.update({k: q[k] for k in ("text", "why", "field_ids", "priority") if k in q})
-                    else:
-                        new = {
-                            "id": qid,
-                            "text": q["text"],
-                            "why": q.get("why", ""),
-                            "field_ids": q.get("field_ids", []),
-                            "priority": q.get("priority", 2),
-                            "state": "open",
-                            "created": fmt_ts(self.elapsed()),
-                        }
-                        st["questions"].append(new)
-                        by_id[qid] = new
-                # Open suggestions the agent dropped are superseded, unless the SA acted on them.
-                for q in st["questions"]:
-                    if q["state"] == "open" and q["id"] not in keep_ids and not q.get("pinned"):
-                        q["state"] = "superseded"
+                    if cur["text"] != q["text"]:
+                        cur["revised"] = True
+                    cur.update({k: q[k] for k in ("text", "why", "field_ids", "priority") if k in q})
+                    if cur["state"] == "superseded":
+                        cur["state"] = "open"
+                else:
+                    new = {
+                        "id": qid, "text": q["text"], "why": q.get("why", ""),
+                        "field_ids": q.get("field_ids", []), "priority": q.get("priority", 2),
+                        "state": "open", "created": fmt_ts(self.elapsed()),
+                        "revised": bool(q.get("replaces")),
+                    }
+                    st["questions"].append(new)
+                    by_id[qid] = new
+            for q in st["questions"]:
+                if q["id"] in dropped and q["state"] == "open" and not q.get("pinned"):
+                    q["state"] = "superseded"
+            # Keep the list short: oldest low-priority open questions go first.
+            open_qs = [q for q in st["questions"] if q["state"] == "open" and not q.get("pinned")]
+            for q in sorted(open_qs, key=lambda q: (-q.get("priority", 2), q.get("created", "")))[:max(0, len(open_qs) - 8)]:
+                q["state"] = "superseded"
+
+            if out.get("call_type") in ("discovery", "refinement", "deep-dive"):
+                st["detected_call_type"] = out["call_type"]
+            if out.get("attendees"):
+                st["attendees"] = out["attendees"]
 
             known_flags = {f["id"] for f in st["flags"]}
             for f in out.get("flags") or []:
@@ -237,7 +248,7 @@ class Session:
                     st["flags"].append({**f, "ts": fmt_ts(self.elapsed())})
                     known_flags.add(f["id"])
 
-            for key in ("assumptions", "open_items", "followup_email", "entities"):
+            for key in ("assumptions", "open_items", "followup_email", "entities", "action_items", "sow_readiness"):
                 if key in out:
                     st[key] = out[key]
             self.save()

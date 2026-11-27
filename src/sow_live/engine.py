@@ -15,7 +15,7 @@ from .config import Config
 from .kiro import KiroError, run_agent
 from .session import Session, fmt_ts
 
-RECENT_LINES = 60          # transcript lines re-sent each tick (overlap gives context)
+RECENT_LINES = 10          # earlier lines re-sent each tick for context (the rolling summary covers the rest)
 ADVISOR_CONTEXT_FIELDS = ("region", "residency_rules", "compliance", "scale", "users_and_volume",
                           "models", "hosting_choice", "systems", "hosting_connectivity", "data_sources")
 
@@ -34,6 +34,7 @@ class Engine:
         self.tick_no = 0
         self.lrn = learnings
         self.previous = previous or {}
+        self.glossary: list[dict] = []
 
     @property
     def learnings(self) -> str:
@@ -82,10 +83,17 @@ class Engine:
             brief = st["fields"]
         else:
             brief = {k: {"value": v["value"], "status": v["status"]} for k, v in st["fields"].items()}
-        flags = [{"id": f["id"], "text": f["text"]} for f in st["flags"]]
+        flags = [{"id": f["id"], "text": f["text"][:90]} for f in st["flags"]]
+        if mode == "final":
+            questions = [q for q in questions if q["state"] != "dismissed"]
+        from .vocab import glossary_text
         parts = [
             f"SESSION: MODE={mode} client={st['client']} minutes_elapsed={self.s.call_elapsed() / 60:.0f} "
-            f"minutes_remaining={max(0, self.s.minutes_remaining()):.0f} call_minutes={st['call_minutes']}",
+            f"minutes_remaining={max(0, self.s.minutes_remaining()):.0f} call_minutes={st['call_minutes']} "
+            f"CALL TYPE={st.get('call_type', 'auto')}"
+            + (f" (detected so far: {st['detected_call_type']})" if st.get("detected_call_type") else ""),
+            f"ATTENDEES:\n{json.dumps(st.get('attendees') or [], ensure_ascii=False) if st.get('attendees') else '(not provided; infer from the call)'}",
+            f"GLOSSARY:\n{glossary_text(self.glossary) or '(none)'}",
             f"FIELD CATALOG:\n{self._catalog_text()}",
             f"PRE-CALL CONTEXT:\n{self.s.context.strip() or '(none provided)'}",
             f"TEAM LEARNINGS:\n{self.learnings}",
@@ -173,8 +181,10 @@ class Engine:
             while not self.stop_event.is_set():
                 rows = self.s.transcript(self.last_index)
                 words = sum(len(r["text"].split()) for r in rows)
-                due = time.time() - last >= self.cfg["tick_seconds"]
-                if (due and (rows or self._sa_changed())) or words >= self.cfg["min_new_words_for_tick"] * 4:
+                since = time.time() - last
+                enough_speech = words >= self.cfg["min_new_words_for_tick"] and since >= 20
+                timed = since >= self.cfg["tick_seconds"] and (rows or self._sa_changed())
+                if enough_speech or timed or (self._sa_changed() and since >= 10):
                     last = time.time()
                     self.tick()
                 self.stop_event.wait(2)
@@ -233,6 +243,22 @@ class Engine:
         except KiroError as e:
             self.s.set_lookup(lookup["id"], state="error", error=str(e))
         self.on_change()
+
+    # ---------------------------------------------------------------- vocabulary
+    def setup_vocab(self, asr=None) -> None:
+        from .vocab import select
+
+        ctx = " ".join([self.s.context, self.s.state["client"], self.s.state.get("summary", "")])
+        self.glossary, prompt = select(ctx, self.s.state.get("vocab"))
+        self.asr = asr or getattr(self, "asr", None)
+        if self.asr is not None:
+            self.asr.prompt = prompt
+
+    def add_vocab(self, terms: list[str]) -> None:
+        with self.s.lock:
+            self.s.state.setdefault("vocab", []).extend(t for t in terms if t not in self.s.state["vocab"])
+            self.s.save()
+        self.setup_vocab()
 
     # ---------------------------------------------------------------- knowledge graph + learnings
     def _reuse(self, ids: list[str]) -> None:

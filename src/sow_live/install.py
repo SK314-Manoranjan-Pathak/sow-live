@@ -540,6 +540,12 @@ def init(interactive: bool = True, force: bool = False, check_only: bool = False
     say("5/6 Speech recognition")
     model_ok = download_model(cfg)
     helper_ok = build_syscap()
+    from .overlay import build as build_overlay
+
+    if build_overlay(quiet=False):
+        ok("Built the overlay window app")
+    else:
+        warn("Could not build the overlay app; the terminal panel still works.")
 
     say("6/6 Permissions and wiki")
     print("   Grant these to the terminal app you run sow-live in, under System Settings > Privacy & Security:\n"

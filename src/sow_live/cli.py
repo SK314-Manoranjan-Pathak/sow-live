@@ -153,9 +153,60 @@ def ask_admin(session: Session, cfg: Config, e) -> dict[str, str]:
     return out
 
 
-def finalize(session: Session, cfg: Config, e, engine=None, *, interactive: bool, handoff: bool) -> int:
+def _default_admin(cfg: Config, e) -> dict:
+    out = {"client_legal_name": e.meta.get("legal_name") or e.client, "client_short_name": e.client}
+    for key in ("client_address", "effective_date", "expiration_date"):
+        if e.meta.get(key):
+            out[key] = e.meta[key]
+    if cfg.get("author"):
+        out["author"] = cfg["author"]
+    return out
+
+
+def _write_all(session: Session, cfg: Config, e, admin: dict) -> dict:
     from . import knowledge
     from .brief import write_outputs
+
+    paths = write_outputs(session, admin, e.build)
+    try:
+        counts = knowledge.ingest_session(e, session)
+        _say(f"Knowledge graph: {counts['facts']} facts, {counts['answers']} answers, {counts['entities']} entities")
+    except Exception as ex:  # never lose the brief over the graph
+        _say(f"Knowledge graph update failed: {ex}")
+    return paths
+
+
+def _ask(prompt: str) -> str | None:
+    """input() that returns None on Ctrl-C / Ctrl-D instead of crashing."""
+    try:
+        return input(prompt)
+    except (KeyboardInterrupt, EOFError):
+        print()
+        return None
+
+
+def _add_context(e, session: Session) -> bool:
+    print("Type or paste extra context about the call (what was agreed off-mic, decisions, corrections),")
+    print("or a file path to copy into sol/. Finish with an empty line then Ctrl-D.")
+    try:
+        text = sys.stdin.read().strip()
+    except KeyboardInterrupt:
+        return False
+    if not text:
+        return False
+    src = Path(text.strip().strip("'\"")).expanduser()
+    if "\n" not in text and src.is_file():
+        shutil.copy2(src, e.sol / src.name)
+        _say(f"Copied {src.name} into sol/")
+    else:
+        dest = e.sol / f"post-call-notes-{session.path.name}.md"
+        with open(dest, "a") as f:
+            f.write(text + "\n")
+        _say(f"Saved to sol/{dest.name}")
+    return True
+
+
+def finalize(session: Session, cfg: Config, e, engine=None, *, interactive: bool, handoff: bool) -> int:
     from .engine import Engine
     from .learnings import Learnings
 
@@ -163,42 +214,84 @@ def finalize(session: Session, cfg: Config, e, engine=None, *, interactive: bool
     session.state["ended"] = True
     session.save()
     _say("Call ended. Running the final pass over the full transcript (about a minute)...")
-    if not engine.tick("final"):
-        _say(f"Final pass failed ({session.status.get('agent')}). Writing the brief from the live state instead.")
-    engine.advisor_pool.shutdown(wait=True, cancel_futures=False)  # let in-flight lookups land
-
-    admin = ask_admin(session, cfg, e) if interactive else {
-        "client_legal_name": e.meta.get("legal_name") or e.client, "client_short_name": e.client,
-        **({"author": cfg.get("author")} if cfg.get("author") else {})}
-    paths = write_outputs(session, admin, e.build)
     try:
-        counts = knowledge.ingest_session(e, session)
-        _say(f"Knowledge graph: {counts['facts']} facts, {counts['answers']} answers, {counts['entities']} entities")
-    except Exception as ex:  # never lose the brief over the graph
-        _say(f"Knowledge graph update failed: {ex}")
+        if not engine.tick("final"):
+            _say(f"Final pass failed ({session.status.get('agent')}). Writing the brief from the live state instead.")
+        engine.advisor_pool.shutdown(wait=True, cancel_futures=False)  # let in-flight lookups land
+    except KeyboardInterrupt:
+        _say("Final pass interrupted. Writing the brief from the live state.")
 
+    # Write everything first, so nothing after this point can lose the brief.
+    paths = _write_all(session, cfg, e, _default_admin(cfg, e))
+    st = session.state
     cf, ct, imf, imt = session.coverage()
     print()
     _say(f"Coverage: critical {cf}/{ct}, important {imf}/{imt}")
     _say(f"Brief:           {paths['brief']}")
     _say(f"Evidence review: {paths['review']}")
-    if "email" in paths:
-        _say(f"Follow-up email: {paths['email']}")
+    for key, label in (("actions", "Action items:   "), ("email", "Follow-up email:")):
+        if key in paths:
+            _say(f"{label} {paths[key]}")
+    actions = st.get("action_items") or []
+    if actions:
+        print("\nAction items agreed on the call:")
+        for a in actions[:10]:
+            print(f"  - {a.get('item')}  [{a.get('owner', '?')}{', ' + a['due'] if a.get('due') else ''}]")
+    ready = st.get("sow_readiness") or {}
+    if ready.get("reason"):
+        print(f"\nSoW readiness: {'ready' if ready.get('ready') else 'not yet'}. {ready['reason']}")
 
-    if not handoff:
-        _say(f"Skipping the SoW pipeline. Run it later with: sow-live generate {e.slug}")
+    if not handoff or not interactive:
+        _say(f"Saved. Next: sow-live finalize {e.slug}   (choose SoW, action items or more context)")
         return 0
-    if interactive:
-        try:
-            ans = input("\nGenerate the SoW now? [Y/n/e = open brief in $EDITOR first] ").strip().lower()
-        except EOFError:
-            ans = "y"
-        if ans == "n":
-            _say(f"OK. Run it later with: sow-live generate {e.slug}")
+    return post_call_menu(session, cfg, e)
+
+
+def post_call_menu(session: Session, cfg: Config, e) -> int:
+    has_sow = any(p.suffix.lower() in (".docx", ".pdf") and "sow" in p.name.lower() for p in e.sol.rglob("*"))
+    while True:
+        ready = (session.state.get("sow_readiness") or {}).get("ready")
+        print("\nWhat next?")
+        print(f"  1) {'Update the existing SoW in sol/' if has_sow else 'Generate the SoW'} from this call"
+              f"{'  (recommended)' if ready else ''}")
+        print(f"  2) Work on the action items agreed on the call{'' if ready else '  (recommended)'}")
+        print("  3) Add more context about the call first")
+        print("  4) Edit the Service Agreement details (legal name, address, dates)")
+        print("  5) Save and exit")
+        ans = _ask("Choose [1-5]: ")
+        if ans is None or ans.strip() in ("", "5"):
+            _say(f"Saved. Come back with: sow-live finalize {e.slug}")
             return 0
-        if ans == "e":
-            subprocess.call([os.environ.get("EDITOR", "vi"), str(paths["brief"])])
-    return generate(cfg, e)
+        ans = ans.strip()
+        if ans == "1":
+            return generate(cfg, e)
+        if ans == "2":
+            return work_on_actions(cfg, e, session)
+        if ans == "3":
+            if _add_context(e, session):
+                _say("Noted. The SoW and action-item steps read sol/, so this context is used next.")
+        elif ans == "4":
+            try:
+                admin = ask_admin(session, cfg, e)
+            except KeyboardInterrupt:
+                print()
+                continue
+            _write_all(session, cfg, e, admin)
+            _say("Brief updated.")
+
+
+def work_on_actions(cfg: Config, e, session: Session | None = None) -> int:
+    prompt = framework_file("prompts", "actions-prompt.md").read_text()
+    cmd = ["kiro-cli", "chat", "--trust-workspace"]
+    if cfg["pipeline"].get("trust_all_tools"):
+        cmd.append("--trust-all-tools")
+    cmd.append(prompt)
+    _say(f"Opening Kiro CLI on the action items in {e.path} ...")
+    os.chdir(e.path)
+    from .install import kiro_env
+
+    os.execvpe(cmd[0], cmd, kiro_env())
+    return 0  # not reached
 
 
 def generate(cfg: Config, e) -> int:
@@ -221,6 +314,17 @@ def generate(cfg: Config, e) -> int:
 
 
 # ------------------------------------------------------------------ start
+def _cleanup_empty_sessions(e) -> None:
+    """Remove sessions left by aborted starts (no transcript, no notes)."""
+    for s in e.sessions():
+        try:
+            st = json.loads((s / "state.json").read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not st.get("transcript_count") and not st.get("notes") and not st.get("ended"):
+            shutil.rmtree(s, ignore_errors=True)
+
+
 def cmd_start(args) -> int:
     if not _require_setup():
         return 1
@@ -241,9 +345,35 @@ def cmd_start(args) -> int:
     from .engine import Engine
     from .learnings import Learnings
 
+    _cleanup_empty_sessions(e)
+    if not (args.replay_transcript or args.replay_audio or args.no_audio):
+        from .audio import output_device
+
+        name, speakers = output_device()
+        if speakers:
+            print(f"\033[33m🎧 Audio is playing through {name}.\033[0m Use headphones, or your mic will pick up the"
+                  " call and repeat it in the transcript.")
+            if interactive:
+                input("   Switch to headphones now if you can, then press Enter to continue... ")
+
     text, sources = gather_context(args, e)
+    call_type = args.call_type
+    attendees_text = args.attendees or ""
+    if interactive:
+        if not call_type:
+            ans = input("Call type: [a]uto, [d]iscovery, [r]efinement of an existing SoW, technical deep-dive [t] "
+                        "(Enter = auto): ").strip().lower()
+            call_type = {"d": "discovery", "r": "refinement", "t": "deep-dive"}.get(ans[:1], "auto")
+        if not attendees_text:
+            attendees_text = input("Who's on the call? e.g. Sandeep (ShellKode), Dinesh (Utkarsh, analytics), "
+                                   "Som (AWS)  (Enter to skip): ").strip()
     session = Session.create(e, call_minutes, text, sources)
-    _say(f"Session: {session.path.relative_to(e.path)}")
+    session.state["call_type"] = call_type or "auto"
+    if attendees_text:
+        session.state["attendees"] = [{"name": a.strip(), "org": "", "role": ""}
+                                      for a in attendees_text.split(",") if a.strip()]
+    session.save()
+    _say(f"Session: {session.path.relative_to(e.path)}  (call type: {session.state['call_type']})")
 
     previous = knowledge.previous_calls(e.slug)
     if previous["sessions"]:
@@ -255,6 +385,7 @@ def cmd_start(args) -> int:
     end_requested, quit_requested = threading.Event(), threading.Event()
     lrn = Learnings(e, cfg)
     engine = Engine(session, cfg, lrn, previous=previous)
+    engine.setup_vocab()
 
     # Before the call: wiki learnings digest and the kickoff gap analysis run in parallel.
     def fetch_learnings():
@@ -275,6 +406,7 @@ def cmd_start(args) -> int:
                          daemon=True).start()
     elif not args.no_audio:
         capture = Capture(cfg, session, status, lambda who, start, t: session.add_utterance(who, start, t))
+        engine.setup_vocab(capture.asr)
         try:
             if args.replay_audio:
                 capture.start_replay(args.replay_audio, realtime=not args.fast)
@@ -324,10 +456,20 @@ def cmd_start(args) -> int:
         from .panel import Panel_
 
         panel = Panel_(session, engine, status, on_end=end_requested.set, on_quit=quit_requested.set, title=e.title)
+        overlay = None
+        if not args.no_overlay:
+            from .overlay import Overlay
+
+            overlay = Overlay(panel)
+            if overlay.start():
+                panel.message = "Overlay open (hidden from screen sharing). Type here or in the overlay."
         try:
             panel.run()
         except KeyboardInterrupt:
             quit_requested.set()
+        finally:
+            if overlay:
+                overlay.stop()
 
     if capture:
         _say("Stopping audio and finishing transcription...")
@@ -414,6 +556,9 @@ def cmd_finalize(args) -> int:
             return 1
         path = sess[-1]
     session = Session.load(path)
+    if session.state.get("ended") and (e.build / "brief.md").exists() and not args.rerun and _tty():
+        _say(f"{e.slug}/live/{path.name} is already finalized (use --rerun to redo the final pass).")
+        return post_call_menu(session, cfg, e)
     _say(f"Finalizing {e.slug}/live/{path.name}")
     return finalize(session, cfg, e, interactive=_tty(), handoff=not args.no_handoff)
 
@@ -707,18 +852,22 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--context", help="pre-call context as text (instead of sol/)")
     s.add_argument("--context-file", help="pre-call context file (instead of sol/)")
     s.add_argument("--model", help="override the live model")
+    s.add_argument("--call-type", choices=["auto", "discovery", "refinement", "deep-dive"], help="kind of call")
+    s.add_argument("--attendees", help='who is on the call, e.g. "Sandeep (ShellKode), Dinesh (customer)"')
     s.add_argument("--no-audio", action="store_true", help="no capture; notes and lookups only")
     s.add_argument("--replay-audio", metavar="FILE", help="test: feed a recorded call instead of live audio")
     s.add_argument("--fast", action="store_true", help="with --replay-audio: do not wait in real time")
     s.add_argument("--replay-transcript", metavar="FILE", help="test: feed '[mm:ss] Speaker: text' lines")
     s.add_argument("--speed", type=float, default=1.0, help="with --replay-transcript: time multiplier")
     s.add_argument("--headless", action="store_true", help="no panel; print events")
+    s.add_argument("--no-overlay", action="store_true", help="terminal panel only, no floating overlay window")
     s.add_argument("--no-handoff", action="store_true", help="write the brief but do not start the SoW pipeline")
     s.set_defaults(func=cmd_start)
 
     s = sub.add_parser("finalize", help="re-run the post-call step (latest session of an engagement)")
     s.add_argument("session", nargs="?", help="engagement name or session folder")
     s.add_argument("--no-handoff", action="store_true")
+    s.add_argument("--rerun", action="store_true", help="run the final pass again")
     s.set_defaults(func=cmd_finalize)
 
     s = sub.add_parser("generate", help="generate the SoW for an engagement")

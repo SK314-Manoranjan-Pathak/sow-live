@@ -1,0 +1,110 @@
+{
+  "_comment": "Domain terms for ASR hints (whisper prompt) and for the agent to correct misheard words. 'heard_as' lists common mis-transcriptions. 'core' terms are always sent to Whisper; the rest are chosen per call from the context.",
+  "core": ["ShellKode", "AWS", "Amazon Bedrock", "SageMaker", "Textract", "ap-south-1", "Mumbai", "Hyderabad", "RAG", "LLM", "SoW", "POC", "KPI", "UAT", "RBI", "lakh", "crore"],
+  "groups": {
+    "bfsi_lending": {
+      "triggers": ["loan", "lending", "credit", "underwriting", "nbfc", "bank", "hfc", "housing finance", "lap", "emi", "microfinance", "sanction", "disbursement"],
+      "terms": [
+        {"term": "LAP", "meaning": "loan against property"},
+        {"term": "LOS", "meaning": "loan origination system", "heard_as": ["the OS", "LOSS"]},
+        {"term": "LMS", "meaning": "loan management system"},
+        {"term": "CAM", "meaning": "credit appraisal memo", "heard_as": ["cam", "calm"]},
+        {"term": "CPA", "meaning": "central processing agent / credit processing"},
+        {"term": "CPC", "meaning": "central processing centre"},
+        {"term": "FOIR", "meaning": "fixed obligation to income ratio", "heard_as": ["foyer", "for IR"]},
+        {"term": "LTV", "meaning": "loan to value"},
+        {"term": "DSCR", "meaning": "debt service coverage ratio"},
+        {"term": "PD", "meaning": "personal discussion (field credit visit)"},
+        {"term": "ITR", "meaning": "income tax return"},
+        {"term": "GST", "meaning": "goods and services tax returns"},
+        {"term": "GSTR", "meaning": "GST return form"},
+        {"term": "EC", "meaning": "encumbrance certificate"},
+        {"term": "NEC", "meaning": "non-encumbrance certificate"},
+        {"term": "URC", "meaning": "Udyam registration certificate"},
+        {"term": "Udyam", "meaning": "MSME registration"},
+        {"term": "NACH", "meaning": "national automated clearing house mandate", "heard_as": ["natch"]},
+        {"term": "EMI", "meaning": "equated monthly instalment"},
+        {"term": "DPD", "meaning": "days past due"},
+        {"term": "NPA", "meaning": "non-performing asset"},
+        {"term": "JLG", "meaning": "joint liability group (microfinance)"},
+        {"term": "MSME", "meaning": "micro, small and medium enterprise"},
+        {"term": "BRE", "meaning": "business rules engine"},
+        {"term": "deviation", "meaning": "exception to credit policy"},
+        {"term": "sanction", "meaning": "loan approval"},
+        {"term": "disbursement", "meaning": "loan payout", "heard_as": ["displacement"]},
+        {"term": "head of credit", "meaning": "credit approver", "heard_as": ["headcredit"]}
+      ]
+    },
+    "indian_fintech_vendors": {
+      "triggers": ["bureau", "kyc", "statement", "los", "core banking", "bank", "nbfc", "credit", "fintech", "aggregator"],
+      "terms": [
+        {"term": "Perfios", "meaning": "bank statement analysis vendor", "heard_as": ["Perfuse", "perfumes", "Purfios"]},
+        {"term": "Karza", "meaning": "KYC and business verification vendor", "heard_as": ["Karda", "Kardas", "Karsa"]},
+        {"term": "Signzy", "meaning": "KYC / onboarding vendor"},
+        {"term": "Finbox", "meaning": "lending infrastructure vendor"},
+        {"term": "CIBIL", "meaning": "TransUnion CIBIL credit bureau", "heard_as": ["sybil", "civil"]},
+        {"term": "Experian", "meaning": "credit bureau"},
+        {"term": "CRIF High Mark", "meaning": "credit bureau", "heard_as": ["crif", "crift"]},
+        {"term": "Equifax", "meaning": "credit bureau"},
+        {"term": "Account Aggregator", "meaning": "RBI consent-based financial data sharing"},
+        {"term": "Sahamati", "meaning": "Account Aggregator industry body"},
+        {"term": "Finnone", "meaning": "Nucleus lending system", "heard_as": ["Fin one", "Finown", "Finone"]},
+        {"term": "Nucleus", "meaning": "lending software vendor"},
+        {"term": "TCS BaNCS", "meaning": "core banking product", "heard_as": ["bank's", "TCS bonds"]},
+        {"term": "TCS", "meaning": "Tata Consultancy Services"},
+        {"term": "Finacle", "meaning": "Infosys core banking", "heard_as": ["fin ackle"]},
+        {"term": "Flexcube", "meaning": "Oracle core banking"},
+        {"term": "Intellect", "meaning": "Intellect Design Arena core banking"},
+        {"term": "Salesforce", "meaning": "CRM / LOS platform"},
+        {"term": "Snowflake", "meaning": "data platform"},
+        {"term": "Hyperverge", "meaning": "KYC / face match vendor"},
+        {"term": "NSDL", "meaning": "PAN verification source"},
+        {"term": "DigiLocker", "meaning": "government document wallet"}
+      ]
+    },
+    "regulation_payments": {
+      "triggers": ["rbi", "compliance", "regulat", "data", "kyc", "payment", "upi", "ciso", "privacy", "bank", "insurance"],
+      "terms": [
+        {"term": "RBI", "meaning": "Reserve Bank of India"},
+        {"term": "NHB", "meaning": "National Housing Bank"},
+        {"term": "SEBI", "meaning": "securities regulator"},
+        {"term": "IRDAI", "meaning": "insurance regulator"},
+        {"term": "DPDP", "meaning": "Digital Personal Data Protection Act 2023"},
+        {"term": "KYC", "meaning": "know your customer"},
+        {"term": "CKYC", "meaning": "central KYC registry"},
+        {"term": "V-CIP", "meaning": "video KYC"},
+        {"term": "Aadhaar", "meaning": "national ID"},
+        {"term": "PAN", "meaning": "permanent account number"},
+        {"term": "AML", "meaning": "anti-money laundering"},
+        {"term": "UPI", "meaning": "unified payments interface"},
+        {"term": "NPCI", "meaning": "National Payments Corporation of India"},
+        {"term": "CERT-In", "meaning": "Indian computer emergency response team"},
+        {"term": "CISO", "meaning": "chief information security officer"},
+        {"term": "SFB", "meaning": "small finance bank"},
+        {"term": "data localisation", "meaning": "data must stay in India"}
+      ]
+    },
+    "aws_genai": {
+      "triggers": ["ai", "genai", "llm", "agent", "model", "document", "ocr", "aws", "bedrock"],
+      "terms": [
+        {"term": "Bedrock AgentCore", "meaning": "AWS agent runtime"},
+        {"term": "Bedrock Knowledge Bases", "meaning": "managed RAG"},
+        {"term": "Bedrock Guardrails", "meaning": "content and PII filters"},
+        {"term": "Bedrock Data Automation", "meaning": "document/media extraction"},
+        {"term": "Claude", "meaning": "Anthropic model", "heard_as": ["Klaude", "cloud"]},
+        {"term": "Amazon Nova", "meaning": "Amazon model family"},
+        {"term": "OpenSearch", "meaning": "search / vector store"},
+        {"term": "Comprehend", "meaning": "NLP / PII detection"},
+        {"term": "Rekognition", "meaning": "image analysis"},
+        {"term": "Transcribe", "meaning": "speech to text"},
+        {"term": "Step Functions", "meaning": "workflow orchestration"},
+        {"term": "Lambda", "meaning": "serverless compute"},
+        {"term": "Cortex", "meaning": "Snowflake LLM functions"},
+        {"term": "OCR", "meaning": "optical character recognition"},
+        {"term": "SFTP", "meaning": "file transfer"},
+        {"term": "MAP", "meaning": "AWS Migration Acceleration Program funding"},
+        {"term": "EDP", "meaning": "AWS Enterprise Discount Program"}
+      ]
+    }
+  }
+}
