@@ -19,7 +19,7 @@ from rich.text import Text
 
 from .session import fmt_ts
 
-HELP = ("a N asked · x N answered · d N dismiss · p N pin · n <note> · ? <AWS question> · w <wiki question> · "
+HELP = ("o reopen overlay · a N asked · x N answered · d N dismiss · p N pin · n <note> · ? <AWS question> · w <wiki question> · "
         "e N expand answer · go call started · r refresh · end finish call · quit")
 
 LEVEL_CHARS = " ▁▂▃▄▅▆▇█"
@@ -282,6 +282,12 @@ class Panel_:
                 self.expanded = self._shown_lookups[int(n) - 1]["id"]
             except (ValueError, IndexError):
                 self.message = f"No answer e{n}"
+        elif cmd == "o":
+            if getattr(self, "overlay", None):
+                self.overlay.reopen()
+                self.message = "Reopening the overlay..."
+            else:
+                self.message = "The overlay is off for this session (started with --no-overlay or it failed to build)."
         elif cmd == "go":
             self.s.mark_call_started()
             self.message = "Call clock started."

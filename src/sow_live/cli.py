@@ -462,6 +462,7 @@ def cmd_start(args) -> int:
 
             overlay = Overlay(panel)
             if overlay.start():
+                panel.overlay = overlay
                 panel.message = "Overlay open (hidden from screen sharing). Type here or in the overlay."
         try:
             panel.run()

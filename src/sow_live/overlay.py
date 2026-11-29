@@ -91,10 +91,39 @@ class Overlay:
         # The page uses relative URLs, so serve it under the token prefix.
         url = f"http://127.0.0.1:{port}/{self.token}/"
         self.html = self.html.replace(b'fetch("/cmd"', b'fetch("cmd"').replace(b'fetch("/state")', b'fetch("state")')
-        self.proc = subprocess.Popen([str(OVERLAY_BIN), url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.url = url
+        self.stopping = False
+        self._launch()
+        threading.Thread(target=self._watch, daemon=True, name="overlay-watch").start()
         return True
 
+    def _launch(self) -> None:
+        self.proc = subprocess.Popen([str(OVERLAY_BIN), self.url], stdout=subprocess.DEVNULL,
+                                     stderr=open(BIN_DIR / "overlay.log", "a"))
+
+    def _watch(self) -> None:
+        """If the window app exits during the call, bring it back (at most 5 times)."""
+        import time
+
+        restarts = 0
+        while not self.stopping:
+            time.sleep(2)
+            if self.stopping or self.proc is None or self.proc.poll() is None:
+                continue
+            if restarts >= 5:
+                self.panel.message = "Overlay keeps closing; type `o` to reopen it, or use the terminal."
+                return
+            restarts += 1
+            self._launch()
+
+    def reopen(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()  # the watcher relaunches it, which also brings it to the front
+        elif self.server:
+            self._launch()
+
     def stop(self) -> None:
+        self.stopping = True
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
         if self.server:

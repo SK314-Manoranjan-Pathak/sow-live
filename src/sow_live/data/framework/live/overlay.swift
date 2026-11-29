@@ -14,6 +14,18 @@ import WebKit
 final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    // Panels close on Esc (cancelOperation) and Cmd-W (performClose). Never let a keystroke
+    // typed into the command box close the overlay mid-call.
+    override func cancelOperation(_ sender: Any?) {}
+    override func performClose(_ sender: Any?) {}
+    override func close() { orderOut(nil) }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, let ch = event.charactersIgnoringModifiers?.lowercased(), ch == "w" || ch == "q" || ch == "h" || ch == "m" {
+            return true  // swallow Cmd-W/Q/H/M; End call or `quit` in the terminal stops the session
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
@@ -63,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 guard CommandLine.arguments.count > 1, let url = URL(string: CommandLine.arguments[1]) else {
