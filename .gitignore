@@ -1,4 +1,4 @@
-# Engagement data never lives in this repo: it is in ~/SoW/<engagement>/ and
+# Engagement data never lives in this repo: it is in ~/Desktop/SoW/<engagement>/ and
 # ~/.sow-live/ on each SA's machine. These rules are a safety net in case
 # someone runs the framework from a checkout.
 /sol/

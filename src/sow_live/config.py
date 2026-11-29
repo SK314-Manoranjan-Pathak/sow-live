@@ -9,7 +9,7 @@ Layout on the user's machine:
     knowledge.db               personal knowledge graph
     manifest.json              files sow-live installed under ~/.kiro (for upgrade/uninstall)
   ~/.kiro/skills, ~/.kiro/agents   global Kiro skills/agents (override with SOW_KIRO_HOME)
-  ~/SoW/<engagement>/          one folder per engagement (engagements_root in config.toml)
+  ~/Desktop/SoW/<engagement>/          one folder per engagement (engagements_root in config.toml)
 """
 
 from __future__ import annotations

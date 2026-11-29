@@ -23,7 +23,7 @@ sow-live init
 - A marked block in `~/.kiro/settings/permissions.yaml` so the SoW pipeline can read the installed framework without a prompt per file.
 - Kiro authentication: your existing `kiro-cli` login, or a Kiro API key stored in the macOS Keychain (never in a file).
 - The Whisper `large-v3-turbo` model (about 550 MB) and the system-audio helper, compiled locally.
-- Settings in `~/.sow-live/config.toml`: engagements folder (default `~/SoW`), your name as SoW author, call language.
+- Settings in `~/.sow-live/config.toml`: engagements folder (default `~/Desktop/SoW`), your name as SoW author, call language.
 
 Then, once:
 
@@ -34,8 +34,8 @@ Then, once:
 ## Use
 
 ```bash
-sow-live new "FinServe Capital" "Support assistant"   # one folder per engagement, under ~/SoW
-# drop notes, emails, the use-case write-up into ~/SoW/finserve-capital-support-assistant/sol/
+sow-live new "FinServe Capital" "Support assistant"   # one folder per engagement, under ~/Desktop/SoW
+# drop notes, emails, the use-case write-up into ~/Desktop/SoW/finserve-capital-support-assistant/sol/
 
 sow-live start --client "FinServe" --minutes 60       # ~5 minutes before the call
 ```
@@ -92,7 +92,7 @@ audio                                                 │
                      └──────────────────── panel (terminal) ──── end ──► brief → sow-generator → .docx
 ```
 
-- **Engagement folders** (`~/SoW/<client>-<project>/`) hold `sol/`, `build/`, `live/` and a `.kiro/` with the AWS MCP servers, the knowledge-graph MCP and the IDE hooks. Each client's material stays in its own folder, so the agents can't mix customers.
+- **Engagement folders** (`~/Desktop/SoW/<client>-<project>/`) hold `sol/`, `build/`, `live/` and a `.kiro/` with the AWS MCP servers, the knowledge-graph MCP and the IDE hooks. Each client's material stays in its own folder, so the agents can't mix customers.
 - **Learnings come from the wiki.** The org agent digests the wiki's Challenges, Solutions and Playbooks pages for the engagement before the call, and fetches more when the call moves to a new topic. If the wiki is unreachable, a small generic fallback is used and the panel says so.
 - **Personal knowledge graph.** Every finished call is stored locally: brief fields with evidence, open questions, flags, entities (systems, AWS services, constraints) and verified answers. A follow-up call with the same customer starts from what earlier calls captured; verified answers younger than 30 days are reused instantly. In Kiro, the `sow-knowledge` MCP server (`list_engagements`, `get_engagement`, `search_knowledge`, `find_verified_answers`) lets you query it at any time. Nothing leaves your machine.
 - **Privacy.** Audio stays in memory and goes only to the local Whisper server. Transcript text is sent to Kiro's models. Transcripts, briefs and the graph live on your machine only.
@@ -102,7 +102,7 @@ audio                                                 │
 Override defaults in `~/.sow-live/config.toml` (defaults: `src/sow_live/data/config.default.json`):
 
 ```toml
-engagements_root = "~/SoW"
+engagements_root = "~/Desktop/SoW"
 author = "Your Name"
 tick_seconds = 45
 closing_minutes = 10

@@ -1,4 +1,4 @@
-"""Engagement folders: one per customer project, under engagements_root (~/SoW).
+"""Engagement folders: one per customer project, under engagements_root (~/Desktop/SoW).
 
   <root>/<client>-<project>/
     engagement.json      client, project, aliases, created
