@@ -70,7 +70,32 @@ def gather_context(args, e) -> tuple[str, list[str]]:
     if args.context_file:
         p = Path(args.context_file)
         return p.read_text(errors="ignore"), [str(p)]
+    if getattr(args, "from_paths", None):
+        _import_paths(e, " ".join(args.from_paths))
     text, used, skipped = context.from_sol(e.sol)
+    if not used and _tty() and not args.headless:
+        # New engagement: offer to pull in material that already exists elsewhere.
+        while True:
+            print(f"\nNo notes in {e.slug}/sol/ yet.")
+            print("  - paste or drag in the path to a file or folder with this project's material")
+            print("    (old SoW, notes, emails, a project folder); several paths are fine")
+            print("  - or press Enter to type the context instead")
+            raw = _ask("Path(s): ")
+            if raw is None or not raw.strip():
+                break
+            if _import_paths(e, raw):
+                text, used, skipped = context.from_sol(e.sol)
+                if used:
+                    break
+                _say("Imported, but none of it is readable text (md, txt, csv, json, docx, pdf). Try another path.")
+            more = _ask("Add another path? [y/N] ")
+            if not more or more.strip().lower() != "y":
+                break
+        if used:
+            more = _ask("Add more files or folders? Paste path(s), or Enter to continue: ")
+            if more and more.strip():
+                _import_paths(e, more)
+                text, used, skipped = context.from_sol(e.sol)
     if used:
         _say(f"Using {len(used)} file(s) from {e.slug}/sol: {', '.join(used)}")
         if skipped:
@@ -88,6 +113,21 @@ def gather_context(args, e) -> tuple[str, list[str]]:
             _say(f"Saved your notes to {e.slug}/sol/pre-call-notes.md")
         return typed, ["typed"] if typed else []
     return "", []
+
+
+def _import_paths(e, raw: str) -> bool:
+    from . import context
+
+    paths = context.parse_paths(raw)
+    if not paths:
+        _say(f"Couldn't find {raw.strip()!r}. Check the path (tip: drag the file or folder from Finder).")
+        return False
+    imported, skipped = context.import_into_sol(paths, e.sol)
+    if imported:
+        _say(f"Copied into {e.slug}/sol/: {', '.join(imported)}")
+    for s in skipped:
+        _say(f"Skipped {s}")
+    return bool(imported)
 
 
 def topics_for(e, context: str) -> str:
@@ -496,6 +536,12 @@ def cmd_new(args) -> int:
         return 0
     e = eng_mod.create(args.client, args.project or "")
     _say(f"Created {e.path}")
+    if args.from_paths:
+        _import_paths(e, " ".join(args.from_paths))
+    elif _tty():
+        raw = _ask("Existing material for this project (path to a file or folder; Enter to skip): ")
+        if raw and raw.strip():
+            _import_paths(e, raw)
     print(f"  Put this project's material in {e.sol}")
     print(f"  Before the discovery call: sow-live start --client \"{args.client}\"")
     return 0
@@ -832,6 +878,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("new", help="create an engagement folder")
     s.add_argument("client")
     s.add_argument("project", nargs="?", default="")
+    s.add_argument("--from", dest="from_paths", nargs="+", metavar="PATH",
+                   help="copy existing files or folders for this project into sol/")
     s.set_defaults(func=cmd_new)
 
     s = sub.add_parser("list", help="list engagements")
@@ -852,6 +900,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--minutes", type=int, help="planned call length")
     s.add_argument("--context", help="pre-call context as text (instead of sol/)")
     s.add_argument("--context-file", help="pre-call context file (instead of sol/)")
+    s.add_argument("--from", dest="from_paths", nargs="+", metavar="PATH",
+                   help="copy existing files or folders for this project into sol/ first")
     s.add_argument("--model", help="override the live model")
     s.add_argument("--call-type", choices=["auto", "discovery", "refinement", "deep-dive"], help="kind of call")
     s.add_argument("--attendees", help='who is on the call, e.g. "Sandeep (ShellKode), Dinesh (customer)"')

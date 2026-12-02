@@ -35,7 +35,8 @@ Then, once:
 
 ```bash
 sow-live new "FinServe Capital" "Support assistant"   # one folder per engagement, under ~/Desktop/SoW
-# drop notes, emails, the use-case write-up into ~/Desktop/SoW/finserve-capital-support-assistant/sol/
+# it asks for existing material: paste or drag in a file or folder (old SoW, notes, emails) and it is copied into sol/
+# or: sow-live new "FinServe Capital" "Support assistant" --from ~/Documents/FinServe
 
 sow-live start --client "FinServe" --minutes 60       # ~5 minutes before the call
 ```
