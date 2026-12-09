@@ -98,7 +98,7 @@ Do not create lookups for business questions about the customer's own situation,
     {"id": "scale", "value": "...", "status": "stated", "evidence": "[12:40] Remote: \"...\"", "conflict": ""}
   ],
   "call_type": "discovery | refinement | deep-dive",
-  "attendees": [{"name": "Dinesh", "org": "customer", "role": "head of analytics"}],
+  "attendees": [{"name": "Anil", "org": "customer", "role": "head of analytics"}],
   "questions": [
     {"id": "q-peak-volume", "text": "...", "why": "...", "field_ids": ["scale"], "priority": 1, "replaces": ""}
   ],

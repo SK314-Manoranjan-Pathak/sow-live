@@ -405,8 +405,8 @@ def cmd_start(args) -> int:
                         "(Enter = auto): ").strip().lower()
             call_type = {"d": "discovery", "r": "refinement", "t": "deep-dive"}.get(ans[:1], "auto")
         if not attendees_text:
-            attendees_text = input("Who's on the call? e.g. Sandeep (ShellKode), Dinesh (Utkarsh, analytics), "
-                                   "Som (AWS)  (Enter to skip): ").strip()
+            attendees_text = input("Who's on the call? e.g. Priya (ShellKode), Anil (Acme, analytics), "
+                                   "Meera (AWS)  (Enter to skip): ").strip()
     session = Session.create(e, call_minutes, text, sources)
     session.state["call_type"] = call_type or "auto"
     if attendees_text:
@@ -904,7 +904,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="copy existing files or folders for this project into sol/ first")
     s.add_argument("--model", help="override the live model")
     s.add_argument("--call-type", choices=["auto", "discovery", "refinement", "deep-dive"], help="kind of call")
-    s.add_argument("--attendees", help='who is on the call, e.g. "Sandeep (ShellKode), Dinesh (customer)"')
+    s.add_argument("--attendees", help='who is on the call, e.g. "Priya (ShellKode), Anil (customer)"')
     s.add_argument("--no-audio", action="store_true", help="no capture; notes and lookups only")
     s.add_argument("--replay-audio", metavar="FILE", help="test: feed a recorded call instead of live audio")
     s.add_argument("--fast", action="store_true", help="with --replay-audio: do not wait in real time")
